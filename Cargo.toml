@@ -2,6 +2,14 @@
 name = "spotcli"
 version = "0.1.0"
 edition = "2024"
+description = "Play Spotify playlists in the terminal via YouTube — no login required"
+license = "MIT"
+repository = "https://github.com/quinnjr/spotcli"
+homepage = "https://github.com/quinnjr/spotcli"
+readme = "README.md"
+keywords = ["spotify", "music", "cli", "youtube", "mpv"]
+categories = ["command-line-utilities", "multimedia::audio"]
+exclude = ["docs/"]
 
 [dependencies]
 anyhow = "1"
