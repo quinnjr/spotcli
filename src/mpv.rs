@@ -121,11 +121,13 @@ impl MpvController {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub async fn pause(&mut self) -> Result<()> {
         self.command(vec![json!("set_property"), json!("pause"), json!(true)]).await?;
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub async fn resume(&mut self) -> Result<()> {
         self.command(vec![json!("set_property"), json!("pause"), json!(false)]).await?;
         Ok(())

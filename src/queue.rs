@@ -42,6 +42,7 @@ impl PlaybackQueue {
         self.position
     }
 
+    #[allow(dead_code)]
     pub fn current_track_index(&self) -> Option<usize> {
         self.order.get(self.position).copied()
     }
