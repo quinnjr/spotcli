@@ -131,4 +131,69 @@ mod tests {
         assert!(matches!("Random".parse::<StartTrack>(), Ok(StartTrack::Random)));
         assert!("abc".parse::<StartTrack>().is_err());
     }
+
+    #[test]
+    fn start_track_index_zero() {
+        // 0 is a valid parse (validation happens elsewhere)
+        assert!(matches!("0".parse::<StartTrack>(), Ok(StartTrack::Index(0))));
+    }
+
+    #[test]
+    fn start_track_large_number() {
+        assert!(matches!("999".parse::<StartTrack>(), Ok(StartTrack::Index(999))));
+    }
+
+    #[test]
+    fn start_track_negative_fails() {
+        assert!("-1".parse::<StartTrack>().is_err());
+    }
+
+    #[test]
+    fn start_track_random_case_insensitive() {
+        assert!(matches!("RANDOM".parse::<StartTrack>(), Ok(StartTrack::Random)));
+        assert!(matches!("rAnDoM".parse::<StartTrack>(), Ok(StartTrack::Random)));
+    }
+
+    #[test]
+    fn start_track_empty_fails() {
+        assert!("".parse::<StartTrack>().is_err());
+    }
+
+    #[test]
+    fn parse_queue_json() {
+        let cli = Cli::parse_from(["spotcli", "queue", "--json"]);
+        match cli.command {
+            Command::Queue { json } => assert!(json),
+            _ => panic!("expected Queue command"),
+        }
+    }
+
+    #[test]
+    fn parse_queue_no_json() {
+        let cli = Cli::parse_from(["spotcli", "queue"]);
+        match cli.command {
+            Command::Queue { json } => assert!(!json),
+            _ => panic!("expected Queue command"),
+        }
+    }
+
+    #[test]
+    fn parse_play_start_track_number() {
+        let cli = Cli::parse_from(["spotcli", "play", "url", "--start-track", "5"]);
+        match cli.command {
+            Command::Play { start_track, .. } => {
+                assert!(matches!(start_track, StartTrack::Index(5)));
+            }
+            _ => panic!("expected Play"),
+        }
+    }
+
+    #[test]
+    fn parse_status_no_json() {
+        let cli = Cli::parse_from(["spotcli", "status"]);
+        match cli.command {
+            Command::Status { json } => assert!(!json),
+            _ => panic!("expected Status"),
+        }
+    }
 }

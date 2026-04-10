@@ -99,4 +99,85 @@ mod tests {
         assert!(json.contains(r#""ok":false"#));
         assert!(json.contains("not running"));
     }
+
+    #[test]
+    fn all_request_variants_roundtrip() {
+        let variants = [
+            (Request::Play, "play"),
+            (Request::Pause, "pause"),
+            (Request::Next, "next"),
+            (Request::Prev, "prev"),
+            (Request::Stop, "stop"),
+            (Request::Status, "status"),
+            (Request::Queue, "queue"),
+        ];
+        for (req, expected_cmd) in variants {
+            let json = serde_json::to_string(&req).unwrap();
+            assert!(json.contains(expected_cmd), "missing {expected_cmd} in {json}");
+            let back: Request = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, req);
+        }
+    }
+
+    #[test]
+    fn response_with_status_data_roundtrip() {
+        let resp = Response::ok(ResponseData::Status(StatusData {
+            track: "Song".into(),
+            artist: "Band".into(),
+            album: "LP".into(),
+            position: 90.5,
+            duration: 200.0,
+            state: "playing".into(),
+            index: 3,
+            total: 10,
+            shuffled: false,
+        }));
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(json.contains("Song"));
+        assert!(json.contains("Band"));
+        assert!(json.contains("90.5"));
+        let back: Response = serde_json::from_str(&json).unwrap();
+        assert!(back.ok);
+        assert!(back.data.is_some());
+    }
+
+    #[test]
+    fn response_with_queue_data_roundtrip() {
+        let resp = Response::ok(ResponseData::Queue(QueueData {
+            current: 0,
+            total: 2,
+            shuffled: true,
+            tracks: vec![
+                QueueEntry { index: 0, name: "A".into(), artist: "X".into(), current: true },
+                QueueEntry { index: 1, name: "B".into(), artist: "Y".into(), current: false },
+            ],
+        }));
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(json.contains("shuffled"));
+        assert!(json.contains(r#""current":true"#));
+        let back: Response = serde_json::from_str(&json).unwrap();
+        assert!(back.ok);
+    }
+
+    #[test]
+    fn response_ok_empty_has_no_data() {
+        let resp = Response::ok_empty();
+        assert!(resp.ok);
+        assert!(resp.data.is_none());
+        assert!(resp.error.is_none());
+    }
+
+    #[test]
+    fn response_err_has_no_data() {
+        let resp = Response::err("fail");
+        assert!(!resp.ok);
+        assert!(resp.data.is_none());
+        assert_eq!(resp.error.as_deref(), Some("fail"));
+    }
+
+    #[test]
+    fn request_deserialize_unknown_fails() {
+        let result = serde_json::from_str::<Request>(r#"{"command":"unknown"}"#);
+        assert!(result.is_err());
+    }
 }

@@ -281,3 +281,104 @@ fn build_queue(queue: &PlaybackQueue) -> Response {
         tracks,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Track;
+
+    fn sample_tracks(n: usize) -> Vec<Track> {
+        (0..n)
+            .map(|i| Track {
+                name: format!("Track {i}"),
+                artists: format!("Artist {i}"),
+                album: format!("Album {i}"),
+                duration_ms: 200_000,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn build_queue_returns_all_tracks() {
+        let queue = PlaybackQueue::new(sample_tracks(3));
+        let resp = build_queue(&queue);
+        assert!(resp.ok);
+        if let Some(ResponseData::Queue(data)) = resp.data {
+            assert_eq!(data.total, 3);
+            assert_eq!(data.tracks.len(), 3);
+            assert_eq!(data.tracks[0].name, "Track 0");
+            assert_eq!(data.tracks[1].name, "Track 1");
+            assert_eq!(data.tracks[2].name, "Track 2");
+        } else {
+            panic!("expected Queue data");
+        }
+    }
+
+    #[test]
+    fn build_queue_marks_current_track() {
+        let mut queue = PlaybackQueue::new(sample_tracks(3));
+        queue.advance(); // position 1
+        let resp = build_queue(&queue);
+        if let Some(ResponseData::Queue(data)) = resp.data {
+            assert!(!data.tracks[0].current);
+            assert!(data.tracks[1].current);
+            assert!(!data.tracks[2].current);
+            assert_eq!(data.current, 1);
+        } else {
+            panic!("expected Queue data");
+        }
+    }
+
+    #[test]
+    fn build_queue_with_shuffle() {
+        let mut queue = PlaybackQueue::new(sample_tracks(5));
+        queue.shuffle();
+        let resp = build_queue(&queue);
+        if let Some(ResponseData::Queue(data)) = resp.data {
+            assert!(data.shuffled);
+            assert_eq!(data.total, 5);
+            assert_eq!(data.tracks.len(), 5);
+            // Current should be at position 0 after shuffle
+            assert!(data.tracks[0].current);
+        } else {
+            panic!("expected Queue data");
+        }
+    }
+
+    #[test]
+    fn build_queue_empty() {
+        let queue = PlaybackQueue::new(vec![]);
+        let resp = build_queue(&queue);
+        if let Some(ResponseData::Queue(data)) = resp.data {
+            assert_eq!(data.total, 0);
+            assert!(data.tracks.is_empty());
+        } else {
+            panic!("expected Queue data");
+        }
+    }
+
+    #[test]
+    fn build_queue_tracks_have_correct_indices() {
+        let queue = PlaybackQueue::new(sample_tracks(3));
+        let resp = build_queue(&queue);
+        if let Some(ResponseData::Queue(data)) = resp.data {
+            assert_eq!(data.tracks[0].index, 0);
+            assert_eq!(data.tracks[1].index, 1);
+            assert_eq!(data.tracks[2].index, 2);
+        } else {
+            panic!("expected Queue data");
+        }
+    }
+
+    #[test]
+    fn build_queue_tracks_have_artist_info() {
+        let queue = PlaybackQueue::new(sample_tracks(2));
+        let resp = build_queue(&queue);
+        if let Some(ResponseData::Queue(data)) = resp.data {
+            assert_eq!(data.tracks[0].artist, "Artist 0");
+            assert_eq!(data.tracks[1].artist, "Artist 1");
+        } else {
+            panic!("expected Queue data");
+        }
+    }
+}

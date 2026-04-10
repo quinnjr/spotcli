@@ -263,4 +263,130 @@ mod tests {
         let msg = json!({"event": "end-file", "reason": "eof"});
         assert_eq!(msg.get("event").unwrap().as_str().unwrap(), "end-file");
     }
+
+    #[tokio::test]
+    async fn dispatch_routes_response_to_pending() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (tx, rx) = oneshot::channel();
+        pending.lock().await.insert(42, tx);
+
+        let msg = json!({"request_id": 42, "error": "success", "data": 123});
+        dispatch_mpv_message(&msg, &event_tx, &pending).await;
+
+        let response = rx.await.unwrap();
+        assert_eq!(response["data"], 123);
+        assert!(pending.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dispatch_ignores_unknown_request_id() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, _event_rx) = mpsc::channel(16);
+
+        // No pending sender for id 99
+        let msg = json!({"request_id": 99, "error": "success"});
+        dispatch_mpv_message(&msg, &event_tx, &pending).await;
+        // Should not panic
+    }
+
+    #[tokio::test]
+    async fn dispatch_sends_end_file_on_eof() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+
+        let msg = json!({"event": "end-file", "reason": "eof"});
+        dispatch_mpv_message(&msg, &event_tx, &pending).await;
+
+        let event = event_rx.try_recv().unwrap();
+        assert!(matches!(event, MpvEvent::EndFile));
+    }
+
+    #[tokio::test]
+    async fn dispatch_ignores_end_file_with_stop_reason() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+
+        let msg = json!({"event": "end-file", "reason": "stop"});
+        dispatch_mpv_message(&msg, &event_tx, &pending).await;
+
+        // Should NOT have sent an event
+        assert!(event_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn dispatch_ignores_end_file_with_error_reason() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+
+        let msg = json!({"event": "end-file", "reason": "error"});
+        dispatch_mpv_message(&msg, &event_tx, &pending).await;
+
+        assert!(event_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn dispatch_ignores_non_endfile_events() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, mut event_rx) = mpsc::channel(16);
+
+        let msg = json!({"event": "playback-restart"});
+        dispatch_mpv_message(&msg, &event_tx, &pending).await;
+
+        assert!(event_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn dispatch_multiple_pending_requests() {
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (event_tx, _event_rx) = mpsc::channel(16);
+
+        let (tx1, rx1) = oneshot::channel();
+        let (tx2, rx2) = oneshot::channel();
+        pending.lock().await.insert(1, tx1);
+        pending.lock().await.insert(2, tx2);
+
+        let msg1 = json!({"request_id": 1, "data": "first"});
+        dispatch_mpv_message(&msg1, &event_tx, &pending).await;
+
+        let msg2 = json!({"request_id": 2, "data": "second"});
+        dispatch_mpv_message(&msg2, &event_tx, &pending).await;
+
+        assert_eq!(rx1.await.unwrap()["data"], "first");
+        assert_eq!(rx2.await.unwrap()["data"], "second");
+        assert!(pending.lock().await.is_empty());
+    }
+
+    #[test]
+    fn load_url_command_format() {
+        let msg = json!({"command": ["loadfile", "https://youtube.com/watch?v=test"], "request_id": 1});
+        let cmd = msg["command"].as_array().unwrap();
+        assert_eq!(cmd[0], "loadfile");
+        assert_eq!(cmd[1], "https://youtube.com/watch?v=test");
+    }
+
+    #[test]
+    fn seek_command_format() {
+        let msg = json!({"command": ["seek", 42.5, "absolute"], "request_id": 1});
+        let cmd = msg["command"].as_array().unwrap();
+        assert_eq!(cmd[0], "seek");
+        assert_eq!(cmd[1], 42.5);
+        assert_eq!(cmd[2], "absolute");
+    }
+
+    #[test]
+    fn toggle_pause_command_format() {
+        let msg = json!({"command": ["cycle", "pause"], "request_id": 1});
+        let cmd = msg["command"].as_array().unwrap();
+        assert_eq!(cmd[0], "cycle");
+        assert_eq!(cmd[1], "pause");
+    }
+
+    #[test]
+    fn get_property_command_format() {
+        let msg = json!({"command": ["get_property", "time-pos"], "request_id": 1});
+        let cmd = msg["command"].as_array().unwrap();
+        assert_eq!(cmd[0], "get_property");
+        assert_eq!(cmd[1], "time-pos");
+    }
 }

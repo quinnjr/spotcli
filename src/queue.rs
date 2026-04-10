@@ -176,4 +176,103 @@ mod tests {
         assert_eq!(q.len(), 0);
         assert!(q.current().is_none());
     }
+
+    #[test]
+    fn set_random_position_stays_in_bounds() {
+        let mut q = PlaybackQueue::new(sample_tracks(10));
+        for _ in 0..50 {
+            q.set_random_position();
+            assert!(q.current_index() < 10);
+        }
+    }
+
+    #[test]
+    fn set_random_position_on_empty_queue() {
+        let mut q = PlaybackQueue::new(vec![]);
+        q.set_random_position(); // should not panic
+        assert_eq!(q.current_index(), 0);
+    }
+
+    #[test]
+    fn current_track_index_maps_to_original() {
+        let mut q = PlaybackQueue::new(sample_tracks(5));
+        q.order = vec![4, 3, 2, 1, 0];
+        assert_eq!(q.current_track_index(), Some(4));
+        q.advance();
+        assert_eq!(q.current_track_index(), Some(3));
+    }
+
+    #[test]
+    fn current_track_index_on_empty() {
+        let q = PlaybackQueue::new(vec![]);
+        assert_eq!(q.current_track_index(), None);
+    }
+
+    #[test]
+    fn set_position_clamps_beyond_end() {
+        let mut q = PlaybackQueue::new(sample_tracks(3));
+        q.set_position(100);
+        assert_eq!(q.current_index(), 2); // clamped to last
+    }
+
+    #[test]
+    fn set_position_clamps_on_empty() {
+        let mut q = PlaybackQueue::new(vec![]);
+        q.set_position(5);
+        assert_eq!(q.current_index(), 0); // saturating_sub prevents underflow
+    }
+
+    #[test]
+    fn advance_single_element() {
+        let mut q = PlaybackQueue::new(sample_tracks(1));
+        assert!(!q.advance()); // can't advance past single element
+        assert_eq!(q.current_index(), 0);
+    }
+
+    #[test]
+    fn go_back_single_element() {
+        let mut q = PlaybackQueue::new(sample_tracks(1));
+        assert!(!q.go_back());
+        assert_eq!(q.current_index(), 0);
+    }
+
+    #[test]
+    fn shuffle_resets_position() {
+        let mut q = PlaybackQueue::new(sample_tracks(10));
+        q.advance();
+        q.advance();
+        q.advance();
+        assert_eq!(q.current_index(), 3);
+        q.shuffle();
+        assert_eq!(q.current_index(), 0); // reset to start
+    }
+
+    #[test]
+    fn tracks_in_order_length_matches() {
+        let q = PlaybackQueue::new(sample_tracks(5));
+        assert_eq!(q.tracks_in_order().len(), 5);
+    }
+
+    #[test]
+    fn tracks_in_order_empty() {
+        let q = PlaybackQueue::new(vec![]);
+        assert!(q.tracks_in_order().is_empty());
+    }
+
+    #[test]
+    fn new_queue_order_is_sequential() {
+        let q = PlaybackQueue::new(sample_tracks(5));
+        assert_eq!(q.order, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn advance_and_back_roundtrip() {
+        let mut q = PlaybackQueue::new(sample_tracks(5));
+        q.advance();
+        q.advance();
+        let pos = q.current_index();
+        q.go_back();
+        q.advance();
+        assert_eq!(q.current_index(), pos);
+    }
 }

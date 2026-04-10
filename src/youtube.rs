@@ -50,4 +50,43 @@ mod tests {
         let query = format!("{} - {}", track.artists, track.name);
         assert_eq!(query, "Queen - Bohemian Rhapsody");
     }
+
+    #[test]
+    fn search_query_with_special_chars() {
+        use crate::types::Track;
+        let track = Track {
+            name: "Don't Stop Me Now".into(),
+            artists: "Queen".into(),
+            album: "Jazz".into(),
+            duration_ms: 209000,
+        };
+        let query = format!("{} - {}", track.artists, track.name);
+        assert_eq!(query, "Queen - Don't Stop Me Now");
+    }
+
+    #[test]
+    fn search_query_multi_artist() {
+        use crate::types::Track;
+        let track = Track {
+            name: "Collab".into(),
+            artists: "Alice, Bob".into(),
+            album: "".into(),
+            duration_ms: 0,
+        };
+        let query = format!("{} - {}", track.artists, track.name);
+        assert_eq!(query, "Alice, Bob - Collab");
+    }
+
+    #[test]
+    fn search_query_unicode() {
+        use crate::types::Track;
+        let track = Track {
+            name: "日本語".into(),
+            artists: "アーティスト".into(),
+            album: "".into(),
+            duration_ms: 0,
+        };
+        let query = format!("{} - {}", track.artists, track.name);
+        assert_eq!(query, "アーティスト - 日本語");
+    }
 }

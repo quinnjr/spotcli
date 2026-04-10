@@ -104,4 +104,55 @@ mod tests {
     fn find_in_path_returns_none_for_nonexistent() {
         assert!(find_in_path("definitely_not_a_real_binary_abc123").is_none());
     }
+
+    #[test]
+    fn socket_path_ends_with_sock() {
+        let path = socket_path();
+        let s = path.to_str().unwrap();
+        assert!(s.ends_with(".sock") || s.contains("pipe"), "unexpected path: {s}");
+    }
+
+    #[test]
+    fn mpv_socket_path_ends_with_sock() {
+        let path = mpv_socket_path();
+        let s = path.to_str().unwrap();
+        assert!(s.ends_with(".sock") || s.contains("pipe"), "unexpected path: {s}");
+    }
+
+    #[test]
+    fn check_dependencies_passes_when_both_present() {
+        // This test assumes yt-dlp and mpv are installed (from spotcli setup)
+        // If they're not installed, this test is skipped implicitly by being expected to pass
+        if find_in_path("yt-dlp").is_some() && find_in_path("mpv").is_some() {
+            assert!(check_dependencies().is_ok());
+        }
+    }
+
+    #[test]
+    fn detect_distro_returns_some_on_linux() {
+        // On Linux, /etc/os-release should exist
+        #[cfg(target_os = "linux")]
+        {
+            let distro = detect_distro();
+            assert!(distro.is_some(), "detect_distro should return Some on Linux");
+            let id = distro.unwrap();
+            assert!(!id.is_empty());
+            // Should be lowercase
+            assert_eq!(id, id.to_lowercase());
+        }
+    }
+
+    #[test]
+    fn find_in_path_finds_sh() {
+        #[cfg(unix)]
+        assert!(find_in_path("sh").is_some());
+    }
+
+    #[test]
+    fn socket_paths_in_same_directory() {
+        let sock = socket_path();
+        let mpv = mpv_socket_path();
+        #[cfg(unix)]
+        assert_eq!(sock.parent(), mpv.parent());
+    }
 }

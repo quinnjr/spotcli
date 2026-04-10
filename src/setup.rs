@@ -161,3 +161,31 @@ fn run_install_command(program: &str, args: &[&str]) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ytdlp_download_info_returns_valid_url_and_path() {
+        let (url, dest) = ytdlp_download_info().unwrap();
+        assert!(url.starts_with("https://github.com/yt-dlp/yt-dlp/releases/"));
+        assert!(dest.is_absolute() || dest.to_str().unwrap().contains("yt-dlp"));
+    }
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn ytdlp_linux_downloads_correct_binary() {
+        let (url, dest) = ytdlp_download_info().unwrap();
+        assert!(url.ends_with("/yt-dlp"), "expected Linux binary URL, got {url}");
+        assert!(dest.ends_with(".local/bin/yt-dlp"), "expected ~/.local/bin path, got {}", dest.display());
+    }
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn ytdlp_dest_parent_is_local_bin() {
+        let (_, dest) = ytdlp_download_info().unwrap();
+        let parent = dest.parent().unwrap();
+        assert!(parent.ends_with(".local/bin"));
+    }
+}

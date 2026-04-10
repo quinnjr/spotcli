@@ -149,4 +149,117 @@ mod tests {
         assert!(output.contains("> "));
         assert!(output.contains("B - Y"));
     }
+
+    #[test]
+    fn format_status_zero_duration() {
+        let data = StatusData {
+            track: "Intro".into(),
+            artist: "DJ".into(),
+            album: "Mix".into(),
+            position: 0.0,
+            duration: 0.0,
+            state: "playing".into(),
+            index: 0,
+            total: 1,
+            shuffled: false,
+        };
+        let output = format_status(&data);
+        assert!(output.contains("0:00 / 0:00"));
+        assert!(output.contains("1 of 1"));
+    }
+
+    #[test]
+    fn format_status_long_track() {
+        let data = StatusData {
+            track: "Long Song".into(),
+            artist: "Band".into(),
+            album: "Album".into(),
+            position: 3661.0, // 61 minutes, 1 second
+            duration: 7200.0, // 2 hours
+            state: "playing".into(),
+            index: 0,
+            total: 1,
+            shuffled: false,
+        };
+        let output = format_status(&data);
+        assert!(output.contains("61:01 / 120:00"));
+    }
+
+    #[test]
+    fn format_queue_empty_tracks() {
+        let data = QueueData {
+            current: 0,
+            total: 0,
+            shuffled: false,
+            tracks: vec![],
+        };
+        let output = format_queue(&data);
+        assert!(output.contains("0 tracks"));
+    }
+
+    #[test]
+    fn format_queue_shuffled() {
+        let data = QueueData {
+            current: 0,
+            total: 1,
+            shuffled: true,
+            tracks: vec![
+                QueueEntry { index: 0, name: "Only".into(), artist: "One".into(), current: true },
+            ],
+        };
+        let output = format_queue(&data);
+        assert!(output.contains("(shuffled)"));
+        assert!(output.contains(">"));
+    }
+
+    #[test]
+    fn format_queue_non_current_tracks_have_space_marker() {
+        let data = QueueData {
+            current: 0,
+            total: 2,
+            shuffled: false,
+            tracks: vec![
+                QueueEntry { index: 0, name: "A".into(), artist: "X".into(), current: false },
+                QueueEntry { index: 1, name: "B".into(), artist: "Y".into(), current: false },
+            ],
+        };
+        let output = format_queue(&data);
+        // No ">" marker for non-current tracks
+        assert!(!output.contains(">"));
+    }
+
+    #[test]
+    fn format_status_all_fields_present() {
+        let data = StatusData {
+            track: "T".into(),
+            artist: "A".into(),
+            album: "L".into(),
+            position: 30.0,
+            duration: 60.0,
+            state: "paused".into(),
+            index: 4,
+            total: 20,
+            shuffled: false,
+        };
+        let output = format_status(&data);
+        assert!(output.contains("Track:"));
+        assert!(output.contains("Album:"));
+        assert!(output.contains("Position:"));
+        assert!(output.contains("State:"));
+        assert!(output.contains("Queue:"));
+    }
+
+    #[test]
+    fn format_queue_track_numbering_is_one_indexed() {
+        let data = QueueData {
+            current: 0,
+            total: 1,
+            shuffled: false,
+            tracks: vec![
+                QueueEntry { index: 0, name: "First".into(), artist: "A".into(), current: true },
+            ],
+        };
+        let output = format_queue(&data);
+        assert!(output.contains("  1.")); // 1-indexed
+    }
 }
