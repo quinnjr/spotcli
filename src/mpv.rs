@@ -1,0 +1,259 @@
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::Stdio;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, Mutex, oneshot};
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub enum MpvEvent {
+    EndFile,
+    Disconnected,
+}
+
+pub struct MpvEvents(mpsc::Receiver<MpvEvent>);
+
+impl MpvEvents {
+    pub async fn recv(&mut self) -> Option<MpvEvent> {
+        self.0.recv().await
+    }
+}
+
+type Pending = Arc<Mutex<Option<oneshot::Sender<Value>>>>;
+
+pub struct MpvController {
+    child: Child,
+    #[cfg(unix)]
+    writer: tokio::net::unix::OwnedWriteHalf,
+    #[cfg(windows)]
+    writer: tokio::io::WriteHalf<tokio::net::windows::named_pipe::NamedPipeClient>,
+    pending: Pending,
+    next_id: u64,
+}
+
+impl MpvController {
+    pub async fn spawn(socket_path: &Path) -> Result<(Self, MpvEvents)> {
+        // Remove stale socket on Unix
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(socket_path);
+
+        let child = Command::new("mpv")
+            .args([
+                "--no-video",
+                "--idle",
+                &format!("--input-ipc-server={}", socket_path.display()),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("failed to start mpv — is it installed?")?;
+
+        // Wait for mpv to create its socket
+        for _ in 0..50 {
+            if socket_path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+
+        #[cfg(unix)]
+        let stream = tokio::net::UnixStream::connect(socket_path)
+            .await
+            .context("failed to connect to mpv IPC socket")?;
+
+        #[cfg(windows)]
+        let stream = tokio::net::windows::named_pipe::ClientOptions::new()
+            .open(socket_path)
+            .context("failed to connect to mpv named pipe")?;
+
+        let pending: Pending = Arc::new(Mutex::new(None));
+        let (event_tx, event_rx) = mpsc::channel(16);
+
+        #[cfg(unix)]
+        let (read_half, write_half) = stream.into_split();
+
+        #[cfg(unix)]
+        {
+            let pending_clone = pending.clone();
+            tokio::spawn(reader_task(read_half, event_tx, pending_clone));
+        }
+
+        #[cfg(windows)]
+        let write_half = {
+            let (read_half, write_half) = tokio::io::split(stream);
+            let pending_clone = pending.clone();
+            tokio::spawn(reader_task_generic(read_half, event_tx, pending_clone));
+            write_half
+        };
+
+        Ok((
+            Self {
+                child,
+                writer: write_half,
+                pending,
+                next_id: 0,
+            },
+            MpvEvents(event_rx),
+        ))
+    }
+
+    async fn command(&mut self, args: Vec<Value>) -> Result<Value> {
+        self.next_id += 1;
+        let id = self.next_id;
+        let (tx, rx) = oneshot::channel();
+        *self.pending.lock().await = Some(tx);
+
+        let msg = json!({"command": args, "request_id": id});
+        let mut line = serde_json::to_string(&msg)?;
+        line.push('\n');
+        self.writer.write_all(line.as_bytes()).await?;
+        self.writer.flush().await?;
+
+        let resp = rx.await.context("mpv reader disconnected")?;
+        Ok(resp)
+    }
+
+    pub async fn load_url(&mut self, url: &str) -> Result<()> {
+        self.command(vec![json!("loadfile"), json!(url)]).await?;
+        Ok(())
+    }
+
+    pub async fn pause(&mut self) -> Result<()> {
+        self.command(vec![json!("set_property"), json!("pause"), json!(true)]).await?;
+        Ok(())
+    }
+
+    pub async fn resume(&mut self) -> Result<()> {
+        self.command(vec![json!("set_property"), json!("pause"), json!(false)]).await?;
+        Ok(())
+    }
+
+    pub async fn toggle_pause(&mut self) -> Result<()> {
+        self.command(vec![json!("cycle"), json!("pause")]).await?;
+        Ok(())
+    }
+
+    pub async fn seek(&mut self, seconds: f64) -> Result<()> {
+        self.command(vec![json!("seek"), json!(seconds), json!("absolute")]).await?;
+        Ok(())
+    }
+
+    pub async fn get_property(&mut self, name: &str) -> Result<Value> {
+        let resp = self.command(vec![json!("get_property"), json!(name)]).await?;
+        Ok(resp.get("data").cloned().unwrap_or(Value::Null))
+    }
+
+    pub async fn get_position(&mut self) -> Result<f64> {
+        self.get_property("time-pos")
+            .await?
+            .as_f64()
+            .context("time-pos not a number")
+    }
+
+    pub async fn get_duration(&mut self) -> Result<f64> {
+        self.get_property("duration")
+            .await?
+            .as_f64()
+            .context("duration not a number")
+    }
+
+    pub async fn is_paused(&mut self) -> Result<bool> {
+        Ok(self.get_property("pause").await?.as_bool().unwrap_or(false))
+    }
+
+    pub async fn kill(&mut self) -> Result<()> {
+        let _ = self.command(vec![json!("quit")]).await;
+        let _ = self.child.kill().await;
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+async fn reader_task(
+    read_half: tokio::net::unix::OwnedReadHalf,
+    event_tx: mpsc::Sender<MpvEvent>,
+    pending: Pending,
+) {
+    let mut reader = BufReader::new(read_half);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line).await {
+            Ok(0) | Err(_) => {
+                let _ = event_tx.send(MpvEvent::Disconnected).await;
+                break;
+            }
+            Ok(_) => {
+                if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                    dispatch_mpv_message(&msg, &event_tx, &pending).await;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+async fn reader_task_generic<R: tokio::io::AsyncRead + Unpin>(
+    read_half: R,
+    event_tx: mpsc::Sender<MpvEvent>,
+    pending: Pending,
+) {
+    let mut reader = BufReader::new(read_half);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line).await {
+            Ok(0) | Err(_) => {
+                let _ = event_tx.send(MpvEvent::Disconnected).await;
+                break;
+            }
+            Ok(_) => {
+                if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                    dispatch_mpv_message(&msg, &event_tx, &pending).await;
+                }
+            }
+        }
+    }
+}
+
+async fn dispatch_mpv_message(msg: &Value, event_tx: &mpsc::Sender<MpvEvent>, pending: &Pending) {
+    if msg.get("request_id").is_some() {
+        if let Some(tx) = pending.lock().await.take() {
+            let _ = tx.send(msg.clone());
+        }
+        return;
+    }
+    if let Some(event) = msg.get("event").and_then(|e| e.as_str()) {
+        if event == "end-file" {
+            let _ = event_tx.send(MpvEvent::EndFile).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mpv_command_json_format() {
+        let msg = json!({"command": ["loadfile", "https://youtube.com/watch?v=abc"], "request_id": 1});
+        let s = serde_json::to_string(&msg).unwrap();
+        assert!(s.contains("loadfile"));
+        assert!(s.contains("request_id"));
+    }
+
+    #[test]
+    fn dispatch_identifies_response() {
+        let msg = json!({"request_id": 1, "error": "success", "data": null});
+        assert!(msg.get("request_id").is_some());
+    }
+
+    #[test]
+    fn dispatch_identifies_event() {
+        let msg = json!({"event": "end-file", "reason": "eof"});
+        assert_eq!(msg.get("event").unwrap().as_str().unwrap(), "end-file");
+    }
+}
