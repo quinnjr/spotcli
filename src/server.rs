@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{bail, Result};
 use crate::platform;
 use crate::protocol::{Request, Response};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -22,7 +22,16 @@ impl Server {
 
     pub async fn run(&self) -> Result<()> {
         #[cfg(unix)]
-        let _ = std::fs::remove_file(&self.socket_path);
+        {
+            // Check for an already-running player before claiming the socket
+            if self.socket_path.exists() {
+                if let Ok(_stream) = tokio::net::UnixStream::connect(&self.socket_path).await {
+                    bail!("another spotcli player is already running");
+                }
+                // Stale socket — remove it
+                let _ = std::fs::remove_file(&self.socket_path);
+            }
+        }
 
         #[cfg(unix)]
         let listener = tokio::net::UnixListener::bind(&self.socket_path)?;

@@ -29,10 +29,6 @@ pub fn mpv_socket_path() -> PathBuf {
 /// Check if a binary exists in PATH.
 pub fn find_in_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
-    #[cfg(unix)]
-    let _sep = ':';
-    #[cfg(windows)]
-    let _sep = ';';
     for dir in std::env::split_paths(&path_var) {
         let candidate = dir.join(name);
         if candidate.is_file() {

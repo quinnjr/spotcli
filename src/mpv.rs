@@ -5,6 +5,7 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, Mutex, oneshot};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -21,7 +22,7 @@ impl MpvEvents {
     }
 }
 
-type Pending = Arc<Mutex<Option<oneshot::Sender<Value>>>>;
+type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 pub struct MpvController {
     child: Child,
@@ -29,7 +30,7 @@ pub struct MpvController {
     writer: tokio::net::unix::OwnedWriteHalf,
     #[cfg(windows)]
     writer: tokio::io::WriteHalf<tokio::net::windows::named_pipe::NamedPipeClient>,
-    pending: Pending,
+    pending: PendingMap,
     next_id: u64,
 }
 
@@ -69,7 +70,7 @@ impl MpvController {
             .open(socket_path)
             .context("failed to connect to mpv named pipe")?;
 
-        let pending: Pending = Arc::new(Mutex::new(None));
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let (event_tx, event_rx) = mpsc::channel(16);
 
         #[cfg(unix)]
@@ -104,7 +105,7 @@ impl MpvController {
         self.next_id += 1;
         let id = self.next_id;
         let (tx, rx) = oneshot::channel();
-        *self.pending.lock().await = Some(tx);
+        self.pending.lock().await.insert(id, tx);
 
         let msg = json!({"command": args, "request_id": id});
         let mut line = serde_json::to_string(&msg)?;
@@ -177,7 +178,7 @@ impl MpvController {
 async fn reader_task(
     read_half: tokio::net::unix::OwnedReadHalf,
     event_tx: mpsc::Sender<MpvEvent>,
-    pending: Pending,
+    pending: PendingMap,
 ) {
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
@@ -201,7 +202,7 @@ async fn reader_task(
 async fn reader_task_generic<R: tokio::io::AsyncRead + Unpin>(
     read_half: R,
     event_tx: mpsc::Sender<MpvEvent>,
-    pending: Pending,
+    pending: PendingMap,
 ) {
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
@@ -221,16 +222,20 @@ async fn reader_task_generic<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
-async fn dispatch_mpv_message(msg: &Value, event_tx: &mpsc::Sender<MpvEvent>, pending: &Pending) {
-    if msg.get("request_id").is_some() {
-        if let Some(tx) = pending.lock().await.take() {
+async fn dispatch_mpv_message(msg: &Value, event_tx: &mpsc::Sender<MpvEvent>, pending: &PendingMap) {
+    if let Some(id) = msg.get("request_id").and_then(|v| v.as_u64()) {
+        if let Some(tx) = pending.lock().await.remove(&id) {
             let _ = tx.send(msg.clone());
         }
         return;
     }
     if let Some(event) = msg.get("event").and_then(|e| e.as_str()) {
         if event == "end-file" {
-            let _ = event_tx.send(MpvEvent::EndFile).await;
+            // Only signal track end for natural EOF, not for stop/error/redirect
+            let reason = msg.get("reason").and_then(|r| r.as_str()).unwrap_or("");
+            if reason == "eof" {
+                let _ = event_tx.send(MpvEvent::EndFile).await;
+            }
         }
     }
 }

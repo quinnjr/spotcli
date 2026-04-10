@@ -63,7 +63,18 @@ pub async fn run(config: PlayerConfig) -> Result<()> {
     let (resolve_tx, mut resolve_rx) = mpsc::channel::<(usize, String)>(8);
     let random_start_time = config.random_start_time;
 
-    play_track(&mut mpv, &queue, &mut resolved, random_start_time).await?;
+    // Play the first track, skipping failures
+    loop {
+        match play_track(&mut mpv, &queue, &mut resolved, random_start_time).await {
+            Ok(_) => break,
+            Err(e) => {
+                eprintln!("warn: skipping track: {e}");
+                if !queue.advance() {
+                    anyhow::bail!("no playable tracks found in playlist");
+                }
+            }
+        }
+    }
     prefetch_next(&queue, &resolved, &resolve_tx);
 
     loop {
@@ -75,7 +86,16 @@ pub async fn run(config: PlayerConfig) -> Result<()> {
                             eprintln!("Playlist finished.");
                             break;
                         }
-                        play_track(&mut mpv, &queue, &mut resolved, random_start_time).await?;
+                        if let Err(e) = play_track(&mut mpv, &queue, &mut resolved, random_start_time).await {
+                            eprintln!("warn: skipping track: {e}");
+                            // Try to advance to next track
+                            while queue.advance() {
+                                if play_track(&mut mpv, &queue, &mut resolved, random_start_time).await.is_ok() {
+                                    break;
+                                }
+                                eprintln!("warn: skipping track");
+                            }
+                        }
                         prefetch_next(&queue, &resolved, &resolve_tx);
                     }
                     Some(MpvEvent::Disconnected) | None => {
@@ -87,11 +107,13 @@ pub async fn run(config: PlayerConfig) -> Result<()> {
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some((request, resp_tx)) => {
+                        let is_stop = matches!(request, Request::Stop);
                         let resp = handle_command(
                             request, &mut mpv, &mut queue, &mut resolved,
                             random_start_time, &resolve_tx,
                         ).await;
                         let _ = resp_tx.send(resp);
+                        if is_stop { break; }
                     }
                     None => break,
                 }

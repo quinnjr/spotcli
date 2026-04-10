@@ -47,12 +47,27 @@ async fn main() {
 async fn run_player_with_signals(config: player::PlayerConfig) -> anyhow::Result<()> {
     tokio::select! {
         result = player::run(config) => result,
-        _ = tokio::signal::ctrl_c() => {
+        _ = shutdown_signal() => {
             eprintln!("\nInterrupted. Cleaning up...");
             cleanup();
             Ok(())
         }
     }
+}
+
+#[cfg(unix)]
+async fn shutdown_signal() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut sigterm = signal(SignalKind::terminate()).unwrap();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = sigterm.recv() => {}
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    tokio::signal::ctrl_c().await.ok();
 }
 
 async fn send_control(request: Request, json: bool) -> anyhow::Result<()> {
